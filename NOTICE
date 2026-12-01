@@ -1,9 +1,41 @@
-CodeGraphAgent
+CodeGraph for Biorouter
 Copyright 2026 Baranzini Lab, University of California, San Francisco
 
 Licensed under the Apache License, Version 2.0.
 
-At first use this extension downloads the CodeGraph engine (version 1.6.4,
-https://github.com/colbymchenry/codegraph, MIT License, Copyright (c) Colby
-McHenry) from its own GitHub release. No CodeGraph code is included in this
-repository or in the .brxt bundle; the engine archive carries its own licence.
+At first use this extension downloads the CodeGraph 1.6.4 release archive for
+its platform from CodeGraph's own GitHub release, checks it against the
+SHA-256 values in src/codegraphagent/release_manifest.json and runs it. The
+archive is CodeGraph's own release build, which runs on its own Node.js
+runtime; everything in it keeps the licence CodeGraph's release gives it. No
+CodeGraph program code is included in this repository or in the .brxt bundle.
+
+src/codegraphagent/engine_surface.json holds the server instructions and tool
+definitions CodeGraph 1.6.4 serves, captured so the extension can list the
+engine's tools before the engine is downloaded. That text is CodeGraph's,
+Copyright (c) 2026 Colby Mchenry, under the MIT License, whose full text is in
+licenses/CodeGraph/LICENSE.
+
+Components
+
+This extension copies from, bundles, launches or depends on the components
+below, as each one's first line says. Each keeps its own copyright and licence.
+
+* CodeGraph, version 1.6.4, launched at run time
+  https://github.com/colbymchenry/codegraph
+  Copyright (c) 2026 Colby Mchenry
+  Licence: MIT
+  Credit: Colby Mchenry
+  upstream release archives, downloaded at first use and checked against SHA256SUMS; not bundled
+
+* CodeGraph, version 1.6.4, text copied
+  https://github.com/colbymchenry/codegraph
+  Copyright (c) 2026 Colby Mchenry
+  Licence: MIT
+  Credit: Colby Mchenry
+  src/codegraphagent/engine_surface.json copies the server instructions and tool definitions CodeGraph 1.6.4 serves, so the extension lists the engine's tools before the engine is downloaded
+
+Sources, data and services, and the people behind them: the "Provenance and
+credits" section of README.md.
+
+Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.

@@ -24,7 +24,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist"
 NAME = "codegraphagent"
-TOP_FILES = ["manifest.json", "README.md", "LICENSE", "NOTICE", "pyproject.toml", "uv.lock"]
+TOP_FILES = [
+    "manifest.json",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    "licenses/CodeGraph/LICENSE",
+    "pyproject.toml",
+    "uv.lock",
+]
 EXCLUDE_PARTS = {"__pycache__", "engine", "run", ".pytest_cache"}
 # A fixed timestamp keeps the archive byte-for-byte reproducible.
 FIXED_TIME = (2026, 1, 1, 0, 0, 0)

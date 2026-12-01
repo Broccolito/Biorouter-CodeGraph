@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.2.1 (2026-12-01)
+
+- Provenance and credits. The README has a "Provenance and credits" section, NOTICE lists each
+  CodeGraph component the extension launches or copies text from, and the manifest carries a
+  `credits` block and the display name "CodeGraph for Biorouter". The extension id
+  (`codegraphagent`), the tool names and the bundle file names are unchanged.
+- `src/codegraphagent/engine_surface.json` copies the server instructions and tool definitions
+  CodeGraph 1.6.4 serves, so CodeGraph's MIT License now ships as `licenses/CodeGraph/LICENSE`, in
+  the repository and in the bundle.
+- The bundle is tracked at `extensions/codegraphagent.brxt`. CI and the release workflow refuse a
+  build whose bytes differ from it.
+- No change to the tools or the engine (upstream CodeGraph 1.6.4, pinned by SHA-256).
+
 ## v0.2.0 (2026-11-22)
 
 - The engine is now upstream CodeGraph 1.6.4's own release archive (pinned per platform by

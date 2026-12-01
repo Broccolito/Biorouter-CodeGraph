@@ -26,6 +26,7 @@ htmlcov/
 
 # CodeGraphAgent build outputs
 codegraphagent.brxt
+!/extensions/codegraphagent.brxt
 *.tar.gz
 *.zip
 
