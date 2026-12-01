@@ -1,4 +1,4 @@
-# CodeGraphAgent
+# CodeGraph for Biorouter
 
 A [Biorouter](https://github.com/BaranziniLab/biorouter) extension (`.brxt`) that gives the agent a
 pre-built code knowledge graph of a project: ask where a function is used, what it calls, or how an
@@ -15,7 +15,7 @@ TypeScript and JavaScript, C and C++, Rust, Go, Java, Kotlin, Swift, Ruby, PHP a
    `biorouter extension install codegraphagent.brxt`.
 
 The bundle is about 30 KB and has no Python dependencies. The engine (about 60 MB) is downloaded
-from upstream's own GitHub release the first time a CodeGraphAgent tool is called, checked against
+from upstream's own GitHub release the first time a tool from this extension is called, checked against
 the SHA-256 pinned in `src/codegraphagent/release_manifest.json`, and kept inside the extension.
 
 ## Tools
@@ -83,7 +83,32 @@ Up to 0.1.0 this repository vendored a fork of CodeGraph 0.9.7 with extra R, Jul
 extractors. Upstream has indexed R natively since 1.0.0. Julia, MATLAB and Perl are not indexed by
 1.6.4, so 0.2.0 no longer covers them.
 
+## Provenance and credits
+
+Runs CodeGraph 1.6.4 by Colby Mchenry (MIT); extension by the Baranzini Lab.
+
+The program below does the work; the Baranzini Lab wrote the extension around it.
+
+### Sources
+
+| Source | Version or commit | Licence | Credit and people | Use and what |
+| --- | --- | --- | --- | --- |
+| [CodeGraph](https://github.com/colbymchenry/codegraph) | version 1.6.4 | MIT | Colby Mchenry | launched at run time: upstream release archives, downloaded at first use and checked against SHA256SUMS; not bundled |
+| [CodeGraph](https://github.com/colbymchenry/codegraph) | version 1.6.4 | MIT | Colby Mchenry | text copied: src/codegraphagent/engine_surface.json copies the server instructions and tool definitions CodeGraph 1.6.4 serves, so the extension lists the engine's tools before the engine is downloaded |
+
+Changes for Biorouter: Packaging only: the lab wrote the extension (launcher, policy and packaging) around the program.
+
+### Contributors
+
+- Wanjun Gu, Baranzini Lab, UCSF: author
+
+The copyright lines and licences of the components above are in `NOTICE`.
+
+Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.
+
 ## License
 
 Apache-2.0 for this extension (see `LICENSE` and `NOTICE`). CodeGraph is MIT-licensed and is
-downloaded from its own release; no CodeGraph code is in this repository or in the bundle.
+downloaded from its own release; no CodeGraph program code is in this repository or in the bundle.
+`src/codegraphagent/engine_surface.json` holds CodeGraph 1.6.4's server instructions and tool
+definitions, which are CodeGraph's text under its MIT License (`licenses/CodeGraph/LICENSE`).

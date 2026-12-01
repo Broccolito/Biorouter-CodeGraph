@@ -38,5 +38,11 @@ jobs:
           unzip -l dist/codegraphagent.brxt
           unzip -l dist/codegraphagent.brxt | grep -q ' LICENSE$'
           unzip -l dist/codegraphagent.brxt | grep -q ' NOTICE$'
+          unzip -l dist/codegraphagent.brxt | grep -q ' licenses/CodeGraph/LICENSE$'
           unzip -l dist/codegraphagent.brxt | grep -q ' uv.lock$'
           ! unzip -l dist/codegraphagent.brxt | grep -q '/engine/'
+          set -o pipefail
+          test "$(unzip -Z1 dist/codegraphagent.brxt | grep -Fxc 'licenses/CodeGraph/LICENSE')" -eq 1
+          unzip -p dist/codegraphagent.brxt 'licenses/CodeGraph/LICENSE' | cmp - licenses/CodeGraph/LICENSE
+      - name: The build equals the tracked extensions/codegraphagent.brxt
+        run: cmp dist/codegraphagent.brxt extensions/codegraphagent.brxt

@@ -48,6 +48,10 @@ jobs:
           else
             uv run python scripts/build_brxt.py
           fi
+      - name: Refuse a build that differs from the tracked extensions/codegraphagent.brxt
+        run: |
+          cmp dist/codegraphagent.brxt extensions/codegraphagent.brxt
+          cmp "dist/codegraphagent-$VERSION.brxt" extensions/codegraphagent.brxt
       - name: Publish the stable and versioned assets
         env:
           GH_TOKEN: ${{ github.token }}
