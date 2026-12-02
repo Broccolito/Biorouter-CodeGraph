@@ -2,9 +2,9 @@
   "name": "codegraphagent",
   "display_name": "CodeGraph for Biorouter",
   "description": "Code knowledge graph for a project's source: explore, symbol lookup, search and callers, answered from a pre-built index. Runs the upstream CodeGraph 1.6.4 engine (MIT), which indexes about 30 languages including Python, R, TypeScript, JavaScript, C and C++, Rust, Go and Java. The first tool call downloads the engine (about 60 MB, once, checked against a pinned SHA-256). Index a project only when the user asks (codegraphagent_index_project, pass project_dir); the index lives in <project>/.codegraph-biorouter/. Telemetry and update checks are off.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "entry_point": "codegraphagent",
-  "repository": "https://github.com/Broccolito/CodeGraphAgent",
+  "repository": "https://github.com/Broccolito/biorouter-codegraph",
   "tools_count": 5,
   "env_vars": [
     {

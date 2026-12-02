@@ -1,6 +1,8 @@
 # CodeGraph for Biorouter
 
-A [Biorouter](https://github.com/BaranziniLab/biorouter) extension (`.brxt`) that gives the agent a
+A Biorouter extension for CodeGraph.
+
+It is a [Biorouter](https://github.com/BaranziniLab/biorouter) extension (`.brxt`) that gives the agent a
 pre-built code knowledge graph of a project: ask where a function is used, what it calls, or how an
 area of the code fits together, and get the answer from an index instead of a grep and read loop.
 
@@ -10,7 +12,7 @@ TypeScript and JavaScript, C and C++, Rust, Go, Java, Kotlin, Swift, Ruby, PHP a
 
 ## Install
 
-1. Download [`codegraphagent.brxt`](https://github.com/Broccolito/CodeGraphAgent/releases/latest/download/codegraphagent.brxt).
+1. Download [`codegraphagent.brxt`](https://github.com/Broccolito/biorouter-codegraph/releases/latest/download/codegraphagent.brxt).
 2. In Biorouter: **Settings, Extensions, Install from file**, and pick the `.brxt`; or
    `biorouter extension install codegraphagent.brxt`.
 
