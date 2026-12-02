@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.2 (2026-12-02)
+
+- The repository is now `Broccolito/biorouter-codegraph`. The README opens with "A Biorouter extension
+  for CodeGraph.", the install link and the manifest `repository` name the new address, and the
+  release title reads "CodeGraph for Biorouter". The old address still redirects.
+- No change to the tools, the engine (upstream CodeGraph 1.6.4, pinned by SHA-256), the extension id
+  (`codegraphagent`) or the bundle file names.
+
 ## v0.2.1 (2026-12-01)
 
 - Provenance and credits. The README has a "Provenance and credits" section, NOTICE lists each

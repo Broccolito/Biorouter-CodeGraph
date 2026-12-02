@@ -59,4 +59,4 @@ jobs:
         run: |
           gh release create "$RELEASE_TAG" \
             dist/codegraphagent.brxt "dist/codegraphagent-$VERSION.brxt" dist/SHA256SUMS \
-            --title "CodeGraphAgent $RELEASE_TAG" --notes-file CHANGELOG.md --latest
+            --title "CodeGraph for Biorouter $RELEASE_TAG" --notes-file CHANGELOG.md --latest
