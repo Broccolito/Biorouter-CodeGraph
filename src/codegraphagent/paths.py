@@ -22,6 +22,8 @@ from pathlib import Path
 
 # The per-project index folder name handed to the engine as CODEGRAPH_DIR.
 STATE_DIR_NAME = ".codegraph-biorouter"
+DEFAULT_ENGINE_TOOLS = ("explore", "node", "search", "callers")
+ENGINE_TOOLS = frozenset((*DEFAULT_ENGINE_TOOLS, "callees", "impact", "files", "status"))
 
 
 def _canonical(path: Path) -> Path:
@@ -68,12 +70,13 @@ def fallback_project() -> Path | None:
     raw = os.environ.get("BIOROUTER_WORKING_DIR", "").strip()
     if not raw:
         return None
-    path = _canonical(Path(raw))
-    if not path.is_dir():
+    try:
+        path = Path(raw).expanduser().resolve(strict=True)
+        if path.is_dir() and unsafe_root_reason(path) is None:
+            return path
+    except (OSError, RuntimeError, ValueError):
         return None
-    if unsafe_root_reason(path) is not None:
-        return None
-    return path
+    return None
 
 
 def resolve_project_dir(raw: object) -> Path | None:
@@ -85,13 +88,25 @@ def resolve_project_dir(raw: object) -> Path | None:
     """
     if not isinstance(raw, str) or not raw.strip():
         return None
-    path = Path(raw.strip()).expanduser()
-    if not path.is_absolute():
-        base = fallback_project()
-        if base is None:
-            return None
-        path = base / path
-    return _canonical(path)
+    try:
+        path = Path(raw.strip()).expanduser()
+        if not path.is_absolute():
+            base = fallback_project()
+            if base is None:
+                return None
+            path = base / path
+        path = path.resolve(strict=True)
+        return path if path.is_dir() else None
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def enabled_engine_tools(env: dict[str, str]) -> tuple[str, ...]:
+    raw = env.get("CODEGRAPH_MCP_TOOLS", "").strip()
+    if not raw:
+        return DEFAULT_ENGINE_TOOLS
+    names = (part.strip().removeprefix("codegraph_") for part in raw.split(","))
+    return tuple(dict.fromkeys(name for name in names if name in ENGINE_TOOLS))
 
 
 def run_dir() -> Path:
@@ -125,6 +140,5 @@ def engine_env(base: dict[str, str] | None = None) -> dict[str, str]:
     env["DO_NOT_TRACK"] = "1"
     env["CODEGRAPH_NO_UPDATE_CHECK"] = "1"
     env["CODEGRAPH_DIR"] = STATE_DIR_NAME
-    if not env.get("CODEGRAPH_MCP_TOOLS", "").strip():
-        env["CODEGRAPH_MCP_TOOLS"] = "explore,node,search,callers"
+    env["CODEGRAPH_MCP_TOOLS"] = ",".join(enabled_engine_tools(env))
     return env

@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 from typing import BinaryIO
 
-from codegraphagent import __version__, bootstrap, paths, proxy
+from codegraphagent import __version__, bootstrap, proxy
 from codegraphagent.errors import BootstrapError
 
 _SURFACE_PATH = Path(__file__).parent / "engine_surface.json"
@@ -35,10 +35,7 @@ def _surface() -> dict:
 
 def static_tools() -> list[dict]:
     """The engine tools ``CODEGRAPH_MCP_TOOLS`` allows, as upstream defines them."""
-    allow_raw = paths.engine_env().get("CODEGRAPH_MCP_TOOLS", "")
-    allow = {s.strip().removeprefix("codegraph_") for s in allow_raw.split(",") if s.strip()}
-    tools = _surface()["tools"]
-    return [t for t in tools if t["name"].removeprefix("codegraph_") in allow] if allow else tools
+    return [tool for tool in _surface()["tools"] if proxy.allows_engine_tool(tool["name"])]
 
 
 def static_initialize_result(requested_version: str | None) -> dict:
@@ -103,6 +100,12 @@ def serve(
                 "result": proxy.rewrite_tools_list({"tools": static_tools()}),
             })
         elif method == "tools/call":
+            params = req.get("params") if isinstance(req.get("params"), dict) else {}
+            try:
+                proxy.checked_tool_call(params)
+            except ValueError as exc:
+                write_frame(proxy.tool_error_response(req_id, str(exc)))
+                continue
             try:
                 launcher = bootstrap.cached_launcher() or bootstrap.ensure_engine()
             except BootstrapError as exc:

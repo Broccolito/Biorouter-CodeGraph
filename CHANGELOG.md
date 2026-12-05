@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.3 (2026-12-05)
+
+- Require an existing, resolved project directory and an allowed engine tool before forwarding a call.
+- Bound the engine download and extraction. Windows starts the bundle's Node executable directly.
+- Document the trusted manual engine override and automatic project index updates.
+
 ## v0.2.2 (2026-12-02)
 
 - The repository is now `Broccolito/biorouter-codegraph`. The README opens with "A Biorouter extension

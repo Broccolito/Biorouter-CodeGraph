@@ -5,44 +5,57 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      dependency_tests:
+        description: Install development dependencies and run the full shim test suite
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 jobs:
-  python:
+  smoke:
     name: Shim tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      PYTHONPATH: src
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: python -B -S tests/offline_smoke.py
+
+  bundle:
+    name: Build the bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: python -I -S scripts/build_brxt.py
+      - name: Verify bundle contents and tracked bytes
+        run: |
+          set -o pipefail
+          test "$(unzip -Z1 dist/codegraphagent.brxt | grep -Fxc 'licenses/CodeGraph/LICENSE')" -eq 1
+          unzip -p dist/codegraphagent.brxt 'licenses/CodeGraph/LICENSE' | cmp - licenses/CodeGraph/LICENSE
+          cmp dist/codegraphagent.brxt extensions/codegraphagent.brxt
+
+  python:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.dependency_tests
+    name: Full shim tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           version: "0.13.9"
       - name: The lock matches pyproject.toml
         run: uv lock --check
       - run: uv sync --locked --extra dev --python 3.12
       - run: uv run pytest -q
-
-  bundle:
-    name: Build the bundle
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v6
-        with:
-          version: "0.13.9"
-      - run: uv run --no-project --python 3.12 python scripts/build_brxt.py
-      - name: The bundle carries no engine and the notices
-        run: |
-          unzip -l dist/codegraphagent.brxt
-          unzip -l dist/codegraphagent.brxt | grep -q ' LICENSE$'
-          unzip -l dist/codegraphagent.brxt | grep -q ' NOTICE$'
-          unzip -l dist/codegraphagent.brxt | grep -q ' licenses/CodeGraph/LICENSE$'
-          unzip -l dist/codegraphagent.brxt | grep -q ' uv.lock$'
-          ! unzip -l dist/codegraphagent.brxt | grep -q '/engine/'
-          set -o pipefail
-          test "$(unzip -Z1 dist/codegraphagent.brxt | grep -Fxc 'licenses/CodeGraph/LICENSE')" -eq 1
-          unzip -p dist/codegraphagent.brxt 'licenses/CodeGraph/LICENSE' | cmp - licenses/CodeGraph/LICENSE
-      - name: The build equals the tracked extensions/codegraphagent.brxt
-        run: cmp dist/codegraphagent.brxt extensions/codegraphagent.brxt

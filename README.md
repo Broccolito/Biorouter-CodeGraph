@@ -19,6 +19,11 @@ TypeScript and JavaScript, C and C++, Rust, Go, Java, Kotlin, Swift, Ruby, PHP a
 The bundle is about 30 KB and has no Python dependencies. The engine (about 60 MB) is downloaded
 from upstream's own GitHub release the first time a tool from this extension is called, checked against
 the SHA-256 pinned in `src/codegraphagent/release_manifest.json`, and kept inside the extension.
+The download starts on GitHub and can redirect to its release asset host. It bypasses proxy
+settings and is capped at 128 MiB. The wrapper checks a two-minute transfer budget between
+reads. DNS resolution and blocking network operations can delay when the check returns.
+Extraction accepts only ordinary files and directories,
+with limits of 10,000 entries and 512 MiB of uncompressed contents.
 
 ## Tools
 
@@ -41,8 +46,9 @@ Indexing is the user's decision, as upstream says: the agent is told to call
 read-only), so a Biorouter mode that asks before writes asks before it runs. The index lives in
 `<project>/.codegraph-biorouter/`, which ignores itself in git, so it never shows in `git status`,
 never collides with a project's own `.codegraph/` or with upstream's global `~/.codegraph`, and is
-removed by deleting that folder. The home folder, folders above it and the filesystem root are never
-indexed.
+removed by deleting that folder. The home folder, folders above it and filesystem roots are rejected for query and index calls. A call names an existing
+project directory. The engine can use the nearest indexed ancestor and refresh that index
+during a query.
 
 Telemetry and update checks are off: the engine always runs with `CODEGRAPH_TELEMETRY=0`,
 `DO_NOT_TRACK=1` and `CODEGRAPH_NO_UPDATE_CHECK=1`.
@@ -53,7 +59,7 @@ Telemetry and update checks are off: the engine always runs with `CODEGRAPH_TELE
 | --- | --- |
 | `CODEGRAPH_MCP_TOOLS` | Engine tools to offer, upstream names without the `codegraph_` prefix. Default `explore,node,search,callers`; `callees`, `impact`, `files` and `status` can be added. |
 | `CODEGRAPH_NO_WATCH` | `1` turns off the engine's file watcher (slow filesystems such as WSL2 `/mnt` drives). The index then refreshes only when re-indexed. |
-| `CODEGRAPH_ENGINE_PATH` | An already-extracted upstream 1.6.4 bundle (the folder holding `codegraph-<platform>/`), for machines without internet access. |
+| `CODEGRAPH_ENGINE_PATH` | A trusted local 1.6.4 bundle (the folder holding `codegraph-<platform>/`). This override launches local code without verifying the release digest. |
 
 ## How it works
 

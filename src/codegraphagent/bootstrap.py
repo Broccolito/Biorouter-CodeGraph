@@ -1,4 +1,4 @@
-"""Engine bootstrap — download + verify + extract on first use.
+"""Engine bootstrap downloads, verifies and extracts the pinned engine on first use.
 
 The engine bundle is upstream CodeGraph's own per-platform release archive
 (a tarball, or a .zip on Windows) from github.com/colbymchenry/codegraph. The
@@ -14,10 +14,13 @@ import json
 import os
 import platform
 import shutil
+import stat
 import tarfile
 import tempfile
+import time
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from urllib.parse import urlsplit
 
 import urllib.error
 import urllib.request
@@ -34,6 +37,25 @@ _PLATFORM_MAP = {
     ("Windows", "AMD64"): "win32-x64",
     ("Windows", "ARM64"): "win32-arm64",
 }
+_MAX_DOWNLOAD_BYTES = 128 * 1024 * 1024
+_MAX_EXTRACTED_BYTES = 512 * 1024 * 1024
+_MAX_MEMBERS = 10_000
+_RELEASE_PATH = "/colbymchenry/codegraph/releases/download/"
+_ASSET_HOST = "release-assets.githubusercontent.com"
+
+
+class _ReleaseRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urlsplit(newurl)
+        if target.scheme != "https" or target.netloc != _ASSET_HOST:
+            fp.close()
+            raise BootstrapError("The engine download redirected outside the GitHub release asset host.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open_download(request):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _ReleaseRedirect())
+    return opener.open(request, timeout=15.0)
 
 
 def platform_tag() -> str:
@@ -97,24 +119,39 @@ def _download_and_verify(*, url: str, dest: Path, expected_sha: str) -> None:
     `expected_sha`. On mismatch, removes the partial file and raises
     BootstrapError carrying both hashes.
     """
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or parsed.netloc != "github.com" or not parsed.path.startswith(_RELEASE_PATH):
+        raise BootstrapError("The engine URL must name the pinned GitHub release.")
     dest.parent.mkdir(parents=True, exist_ok=True)
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": f"codegraphagent/{__version__}"},
+        headers={"User-Agent": f"codegraphagent/{__version__} (https://github.com/Broccolito/biorouter-codegraph)"},
     )
+    deadline = time.monotonic() + 120.0
+    received = 0
     try:
-        with urllib.request.urlopen(req, timeout=120.0) as resp:
+        with _open_download(req) as resp:
             with dest.open("wb") as fh:
                 while True:
-                    chunk = resp.read(64 * 1024)
+                    if time.monotonic() > deadline:
+                        raise BootstrapError("The engine download exceeded its transfer time budget.", url=url)
+                    chunk = resp.read1(64 * 1024)
+                    if time.monotonic() > deadline:
+                        raise BootstrapError("The engine download exceeded its transfer time budget.", url=url)
                     if not chunk:
                         break
+                    received += len(chunk)
+                    if received > _MAX_DOWNLOAD_BYTES:
+                        raise BootstrapError("The engine archive exceeds the 128 MiB download limit.", url=url)
                     fh.write(chunk)
+    except BootstrapError:
+        dest.unlink(missing_ok=True)
+        raise
     except urllib.error.HTTPError as exc:
-        if dest.exists():
-            dest.unlink()
+        exc.close()
+        dest.unlink(missing_ok=True)
         raise BootstrapError(
-            f"Engine download failed: HTTP {exc.code}: {exc.reason}",
+            f"Engine download failed: HTTP {exc.code}.",
             url=url,
         ) from exc
     except urllib.error.URLError as exc:
@@ -136,7 +173,7 @@ def _download_and_verify(*, url: str, dest: Path, expected_sha: str) -> None:
     if observed != expected_sha:
         dest.unlink(missing_ok=True)
         raise BootstrapError(
-            "Engine SHA-256 mismatch — refusing to install a tampered or "
+            "Engine SHA-256 mismatch. Refusing to install a tampered or "
             "corrupt bundle. Re-running may help if the download was truncated.",
             url=url,
             expected_sha=expected_sha,
@@ -147,7 +184,7 @@ def _download_and_verify(*, url: str, dest: Path, expected_sha: str) -> None:
 def _extract(archive: Path, dest: Path) -> None:
     """Extract `archive` (.tar.gz or .zip) into `dest`, atomically.
 
-    Extracts into a sibling temp dir first, then swaps it into place — so a
+    Extracts into a sibling temp dir first, then swaps it into place so a
     partial extraction can't leave `dest` in a broken half-state.
     """
     parent = dest.parent
@@ -157,16 +194,29 @@ def _extract(archive: Path, dest: Path) -> None:
         staging_path = Path(staging)
         if archive.name.endswith(".zip"):
             with zipfile.ZipFile(archive) as zf:
-                for member in zf.namelist():
-                    _check_member(staging_path, member)
+                members = zf.infolist()
+                _check_archive_size(len(members), sum(member.file_size for member in members))
+                for member in members:
+                    _check_member(staging_path, member.filename)
+                    mode = member.external_attr >> 16
+                    if stat.S_IFMT(mode) not in (0, stat.S_IFREG, stat.S_IFDIR) or mode & 0o7000:
+                        raise BootstrapError("Engine archive contains an unsupported member type or mode.")
                 zf.extractall(staging_path)
         else:
             with tarfile.open(archive, "r:*") as tf:
-                for member in tf.getmembers():
+                members = []
+                size = 0
+                for member in tf:
                     _check_member(staging_path, member.name)
-                    if member.islnk() or (member.issym() and _escapes(staging_path, member.name, member.linkname)):
-                        raise BootstrapError(f"Engine archive has an unsafe link: {member.name}")
-                tf.extractall(staging_path)
+                    if member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE) or member.mode & 0o7000:
+                        raise BootstrapError("Engine archive contains an unsupported member type or mode.")
+                    members.append(member)
+                    size += member.size
+                    _check_archive_size(len(members), size)
+                if hasattr(tarfile, "data_filter"):
+                    tf.extractall(staging_path, members=members, filter="data")
+                else:
+                    tf.extractall(staging_path, members=members)
 
         if dest.exists():
             old_dest = parent / f".{dest.name}.old"
@@ -183,18 +233,18 @@ def _extract(archive: Path, dest: Path) -> None:
             staging_path.rename(dest)
 
 
+def _check_archive_size(count: int, size: int) -> None:
+    if count > _MAX_MEMBERS or size > _MAX_EXTRACTED_BYTES:
+        raise BootstrapError("Engine archive exceeds the extraction limits.")
+
+
 def _check_member(root: Path, name: str) -> None:
     """Refuse an archive entry that would land outside ``root``."""
+    if any(part == ".." or ":" in part for part in PurePosixPath(name).parts) or "\\" in name:
+        raise BootstrapError("Engine archive has an unsafe member path.")
     target = (root / name).resolve()
     if target != root.resolve() and root.resolve() not in target.parents:
         raise BootstrapError(f"Engine archive has an unsafe path: {name}")
-
-
-def _escapes(root: Path, name: str, linkname: str) -> bool:
-    """Whether a symlink at ``name`` pointing at ``linkname`` leaves ``root``."""
-    base = (root / name).parent
-    target = (base / linkname).resolve() if not Path(linkname).is_absolute() else Path(linkname).resolve()
-    return target != root.resolve() and root.resolve() not in target.parents
 
 
 def _install_dir() -> Path:
