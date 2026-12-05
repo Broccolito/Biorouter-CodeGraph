@@ -349,3 +349,60 @@ def test_tar_accepts_ordinary_members_only(tmp_path):
     with pytest.raises(BootstrapError, match="unsupported member"):
         bootstrap._extract(archive, tmp_path / "engine")
     assert not (tmp_path / "engine").exists()
+
+
+def test_download_refuses_a_read_that_finishes_after_the_budget(tmp_path, monkeypatch):
+    from contextlib import closing
+    from io import BytesIO
+    from types import SimpleNamespace
+
+    times = iter((0, 1, 121))
+    monkeypatch.setattr(bootstrap, "time", SimpleNamespace(monotonic=lambda: next(times)))
+    monkeypatch.setattr(bootstrap, "_open_download", lambda _: closing(BytesIO()))
+    dest = tmp_path / "fixture.tar.gz"
+    with pytest.raises(BootstrapError, match="time budget"):
+        bootstrap._download_and_verify(
+            url="https://github.com/colbymchenry/codegraph/releases/download/v1.6.4/fixture.tar.gz",
+            dest=dest,
+            expected_sha=hashlib.sha256(b"").hexdigest(),
+        )
+    assert not dest.exists()
+
+
+def test_download_opener_ignores_environment_proxies(monkeypatch):
+    from unittest.mock import Mock
+
+    opener = Mock()
+    build = Mock(return_value=opener)
+    monkeypatch.setattr(bootstrap.urllib.request, "build_opener", build)
+    request = object()
+    bootstrap._open_download(request)
+    proxy, redirect = build.call_args.args
+    assert proxy.proxies == {}
+    assert isinstance(redirect, bootstrap._ReleaseRedirect)
+    opener.open.assert_called_once_with(request, timeout=15.0)
+
+
+def test_release_redirect_limits_the_host():
+    from io import BytesIO
+    from urllib.request import Request
+
+    handler = bootstrap._ReleaseRedirect()
+    initial = Request("https://github.com/colbymchenry/codegraph/releases/download/v1.6.4/fixture.tar.gz")
+    allowed = "https://release-assets.githubusercontent.com/fixture"
+    assert handler.redirect_request(initial, BytesIO(), 302, "", {}, allowed).full_url == allowed
+    response = BytesIO()
+    with pytest.raises(BootstrapError, match="release asset host"):
+        handler.redirect_request(initial, response, 302, "", {}, "https://example.invalid/fixture")
+    assert response.closed
+
+
+def test_extract_refuses_an_archive_over_the_member_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(bootstrap, "_MAX_MEMBERS", 1)
+    archive = tmp_path / "fixture.tar.gz"
+    with tarfile.open(archive, "w:gz") as tf:
+        for name in ("first", "second"):
+            tf.addfile(tarfile.TarInfo(name))
+    with pytest.raises(BootstrapError, match="extraction limits"):
+        bootstrap._extract(archive, tmp_path / "engine")
+    assert not (tmp_path / "engine").exists()

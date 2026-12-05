@@ -136,6 +136,8 @@ def _download_and_verify(*, url: str, dest: Path, expected_sha: str) -> None:
                     if time.monotonic() > deadline:
                         raise BootstrapError("The engine download exceeded its transfer time budget.", url=url)
                     chunk = resp.read1(64 * 1024)
+                    if time.monotonic() > deadline:
+                        raise BootstrapError("The engine download exceeded its transfer time budget.", url=url)
                     if not chunk:
                         break
                     received += len(chunk)
