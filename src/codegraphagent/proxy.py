@@ -24,6 +24,7 @@ never rewritten: they carry source code verbatim.
 from __future__ import annotations
 
 import json
+import os
 import queue
 import subprocess
 import sys
@@ -76,7 +77,7 @@ _INDEX_PROJECT_TOOL = {
 }
 
 _INSTRUCTIONS_NOTE = (
-    "\n\n## In Biorouter (CodeGraphAgent)\n\n"
+    "\n\n## In Biorouter (CodeGraph for Biorouter)\n\n"
     "- Every codegraph_* tool takes `project_dir`: the absolute path of the "
     "project, normally the chat's working folder. Where these instructions or a "
     "tool result say `projectPath`, use `project_dir` (both are accepted).\n"
@@ -126,8 +127,7 @@ def rewrite_tools_list(result: dict) -> dict:
         return result
     rewritten = []
     for tool in tools:
-        if not isinstance(tool, dict):
-            rewritten.append(tool)
+        if not isinstance(tool, dict) or not allows_engine_tool(tool.get("name")):
             continue
         tool = dict(tool)
         schema = tool.get("inputSchema")
@@ -154,25 +154,55 @@ def rewrite_initialize(result: dict) -> dict:
     return out
 
 
-def map_call_arguments(params: dict) -> dict:
-    """Map ``project_dir`` (or the fallback) onto upstream's ``projectPath``."""
-    args = params.get("arguments")
-    args = dict(args) if isinstance(args, dict) else {}
-    raw = args.pop("project_dir", None)
-    if raw is not None:
-        resolved = paths.resolve_project_dir(raw)
-        args["projectPath"] = str(resolved) if resolved is not None else raw
+def allows_engine_tool(name: object) -> bool:
+    return isinstance(name, str) and name in {
+        f"codegraph_{tool}" for tool in paths.enabled_engine_tools(os.environ)
+    }
+
+
+def project_for_call(args: dict) -> Path:
+    if "project_dir" in args:
+        project = paths.resolve_project_dir(args["project_dir"])
     elif "projectPath" in args:
-        resolved = paths.resolve_project_dir(args["projectPath"])
-        if resolved is not None:
-            args["projectPath"] = str(resolved)
+        project = paths.resolve_project_dir(args["projectPath"])
     else:
-        fallback = paths.fallback_project()
-        if fallback is not None:
-            args["projectPath"] = str(fallback)
-    out = dict(params)
-    out["arguments"] = args
-    return out
+        project = paths.fallback_project()
+    if project is None:
+        raise ValueError("Pass project_dir: the path to an existing project folder.")
+    reason = paths.unsafe_root_reason(project)
+    if reason is not None:
+        raise ValueError(f"Refusing project_dir because it is {reason}.")
+    return project
+
+
+def checked_tool_call(params: dict) -> dict:
+    """Map ``project_dir`` (or the fallback) onto upstream's ``projectPath``."""
+    name = params.get("name")
+    if name != INDEX_TOOL_NAME and not allows_engine_tool(name):
+        raise ValueError("The requested CodeGraph tool is unavailable.")
+    args = params.get("arguments", {})
+    if not isinstance(args, dict):
+        raise ValueError("CodeGraph tool arguments must be an object.")
+    project = project_for_call(args)
+    args = {**args, "projectPath": str(project)}
+    args.pop("project_dir", None)
+    return {**params, "arguments": args}
+
+
+def launcher_command(launcher: Path, arguments: list[str]) -> list[str]:
+    if launcher.suffix.lower() != ".cmd":
+        return [str(launcher), *arguments]
+    # The pinned Windows launcher runs this bundled Node entry point. Launch it
+    # directly so project paths are passed as arguments instead of to cmd.exe.
+    bundle = launcher.parent.parent
+    return [
+        str(bundle / "node.exe"),
+        "--liftoff-only",
+        "--disable-warning=ExperimentalWarning",
+        "--max-semi-space-size=16",
+        str(bundle / "lib" / "dist" / "bin" / "codegraph.js"),
+        *arguments,
+    ]
 
 
 def is_notification(frame: dict) -> bool:
@@ -211,7 +241,7 @@ def run(
     Returns the engine's exit code.
     """
     workdir = cwd or paths.run_dir()
-    argv = [str(launcher), *(argv_override or ["serve", "--mcp"])]
+    argv = launcher_command(launcher, argv_override or ["serve", "--mcp"])
     env = paths.engine_env()
     if env_override:
         env.update(env_override)
@@ -315,7 +345,6 @@ def run(
 
     def dispatch(req) -> None:
         if not isinstance(req, dict):
-            write_engine(req)
             return
         method = req.get("method")
         req_id = req.get("id")
@@ -324,18 +353,25 @@ def run(
                 pending[_key(req_id)] = method
             write_engine(req)
         elif method == "tools/call":
-            params = req.get("params") if isinstance(req.get("params"), dict) else {}
-            name = params.get("name", "")
-            if name == INDEX_TOOL_NAME:
+            if req_id is None:
+                return
+            try:
+                raw_params = req.get("params")
+                params = checked_tool_call(raw_params if isinstance(raw_params, dict) else {})
+            except ValueError as error:
+                write_parent(tool_error_response(req_id, str(error)))
+                return
+            checked = {**req, "params": params}
+            if params["name"] == INDEX_TOOL_NAME:
                 # Run in the background so pings and other calls still flow.
                 worker = threading.Thread(
-                    target=lambda r=req: write_parent(_run_index(r, launcher=launcher)),
+                    target=lambda r=checked: write_parent(_run_index(r, launcher=launcher)),
                     daemon=True,
                 )
                 worker.start()
                 index_threads.append(worker)
             else:
-                write_engine({**req, "params": map_call_arguments(params)})
+                write_engine(checked)
         else:
             # notifications, ping, responses to engine requests, ...
             write_engine(req)
@@ -395,35 +431,17 @@ def _run_index(req: dict, *, launcher: Path) -> dict:
     req_id = req.get("id")
     params = req.get("params") if isinstance(req.get("params"), dict) else {}
     args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
-    raw = args.get("project_dir")
-    if raw is None:
-        raw = args.get("projectPath")
-    if raw is None:
-        fallback = paths.fallback_project()
-        project = fallback
-    else:
-        project = paths.resolve_project_dir(raw)
-    if project is None:
-        return _tool_error_response(
-            req_id,
-            "Pass project_dir: the absolute path of the project folder to index "
-            "(normally the chat's working folder).",
-        )
-    if not project.is_dir():
-        return _tool_error_response(req_id, f"{project} is not a folder.")
-    reason = paths.unsafe_root_reason(project)
-    if reason is not None:
-        return _tool_error_response(
-            req_id,
-            f"Refusing to index {project}: it is {reason}. Pass the folder of "
-            "one project instead.",
-        )
+    try:
+        project = project_for_call(args)
+    except ValueError as error:
+        return tool_error_response(req_id, str(error))
 
     state = project / paths.STATE_DIR_NAME
     if (state / "codegraph.db").exists():
-        cmd = [str(launcher), "index", str(project), "--quiet"]
+        args = ["index", str(project), "--quiet"]
     else:
-        cmd = [str(launcher), "init", str(project), "--yes", "--local-only"]
+        args = ["init", str(project), "--yes", "--local-only"]
+    cmd = launcher_command(launcher, args)
     env = paths.engine_env()
     # With the watcher switched off, `init --yes` installs git hooks as its
     # fallback; the index tool never changes a repository's hooks.
@@ -439,13 +457,13 @@ def _run_index(req: dict, *, launcher: Path) -> dict:
             timeout=_INDEX_TIMEOUT_SEC,
         )
     except subprocess.TimeoutExpired:
-        return _tool_error_response(
+        return tool_error_response(
             req_id,
             f"Indexing timed out after {_INDEX_TIMEOUT_SEC:.0f}s. The project may "
             "be unusually large.",
         )
     except OSError as exc:
-        return _tool_error_response(req_id, f"Could not start the engine to index: {exc}")
+        return tool_error_response(req_id, f"Could not start the engine to index: {exc}")
 
     out = completed.stdout.decode(errors="replace").strip()
     err = completed.stderr.decode(errors="replace").strip()
@@ -455,7 +473,7 @@ def _run_index(req: dict, *, launcher: Path) -> dict:
             body += f"Output:\n{out[-1500:]}\n"
         if err:
             body += f"Errors:\n{err[-1500:]}\n"
-        return _tool_error_response(req_id, body)
+        return tool_error_response(req_id, body)
 
     body = f"Indexed {project}. The codegraph_* tools now answer questions about it (pass project_dir)."
     if out:
@@ -467,7 +485,7 @@ def _run_index(req: dict, *, launcher: Path) -> dict:
     }
 
 
-def _tool_error_response(req_id, message: str) -> dict:
+def tool_error_response(req_id, message: str) -> dict:
     return {
         "jsonrpc": "2.0",
         "id": req_id,

@@ -68,7 +68,7 @@ def test_first_call_installs_then_hands_over_the_pending_call(tmp_path: Path, cl
     launcher = tmp_path / "launcher"
     launcher.write_text("")
     call = {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-            "params": {"name": "codegraph_explore", "arguments": {"query": "x"}}}
+            "params": {"name": "codegraph_explore", "arguments": {"query": "x", "project_dir": str(tmp_path)}}}
     with patch.object(install_shim.bootstrap, "cached_launcher", return_value=None), \
          patch.object(install_shim.bootstrap, "ensure_engine", return_value=launcher) as ensure:
         result, frames = _serve([INIT, call])
@@ -78,9 +78,9 @@ def test_first_call_installs_then_hands_over_the_pending_call(tmp_path: Path, cl
     assert [f.get("id") for f in frames] == [1]
 
 
-def test_a_failed_download_is_a_tool_error_and_the_shim_stays(clean_env):
+def test_a_failed_download_is_a_tool_error_and_the_shim_stays(clean_env, tmp_path):
     call = {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-            "params": {"name": "codegraph_explore", "arguments": {}}}
+            "params": {"name": "codegraph_explore", "arguments": {"project_dir": str(tmp_path)}}}
     err = BootstrapError("net down", url="https://example.com/x.tar.gz")
     with patch.object(install_shim.bootstrap, "cached_launcher", return_value=None), \
          patch.object(install_shim.bootstrap, "ensure_engine", side_effect=err):
@@ -113,3 +113,12 @@ def test_surface_matches_the_pinned_engine():
     manifest = _json.loads((Path(bootstrap.__file__).parent / "release_manifest.json").read_text())
     assert surface["engine_version"] == manifest["engine_version"]
     assert len(surface["tools"]) == 8
+
+
+def test_invalid_project_stops_before_engine_install(clean_env, tmp_path):
+    call = {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "codegraph_explore", "arguments": {"project_dir": str(tmp_path / "missing")}}}
+    with patch.object(install_shim.bootstrap, "ensure_engine") as ensure:
+        _, frames = _serve([INIT, call])
+    ensure.assert_not_called()
+    assert frames[1]["result"]["isError"] is True

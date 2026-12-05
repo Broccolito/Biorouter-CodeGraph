@@ -105,7 +105,7 @@ def test_download_and_verify_success(tmp_path: Path, monkeypatch: pytest.MonkeyP
         def __init__(self, content: bytes):
             self._content = content
             self._pos = 0
-        def read(self, n: int = -1) -> bytes:
+        def read1(self, n: int = -1) -> bytes:
             if n == -1 or n >= len(self._content) - self._pos:
                 chunk = self._content[self._pos:]
                 self._pos = len(self._content)
@@ -118,14 +118,14 @@ def test_download_and_verify_success(tmp_path: Path, monkeypatch: pytest.MonkeyP
         def __exit__(self, *args):
             return False
 
-    def fake_urlopen(req, timeout=None):
+    def fake_urlopen(req):
         return FakeResponse(payload)
 
-    monkeypatch.setattr(bootstrap.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(bootstrap, "_open_download", fake_urlopen)
 
     dest = tmp_path / "engine.tar.gz"
     bootstrap._download_and_verify(
-        url="https://example.com/engine.tar.gz",
+        url="https://github.com/colbymchenry/codegraph/releases/download/v1.6.4/fixture.tar.gz",
         dest=dest,
         expected_sha=expected_sha,
     )
@@ -139,7 +139,7 @@ def test_download_and_verify_sha_mismatch(tmp_path: Path, monkeypatch: pytest.Mo
         def __init__(self, content: bytes):
             self._content = content
             self._pos = 0
-        def read(self, n: int = -1) -> bytes:
+        def read1(self, n: int = -1) -> bytes:
             if n == -1 or n >= len(self._content) - self._pos:
                 chunk = self._content[self._pos:]
                 self._pos = len(self._content)
@@ -152,15 +152,15 @@ def test_download_and_verify_sha_mismatch(tmp_path: Path, monkeypatch: pytest.Mo
         def __exit__(self, *args):
             return False
 
-    def fake_urlopen(req, timeout=None):
+    def fake_urlopen(req):
         return FakeResponse(payload)
 
-    monkeypatch.setattr(bootstrap.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(bootstrap, "_open_download", fake_urlopen)
 
     dest = tmp_path / "engine.tar.gz"
     with pytest.raises(BootstrapError) as excinfo:
         bootstrap._download_and_verify(
-            url="https://example.com/engine.tar.gz",
+            url="https://github.com/colbymchenry/codegraph/releases/download/v1.6.4/fixture.tar.gz",
             dest=dest,
             expected_sha="0" * 64,
         )
@@ -321,3 +321,31 @@ def test_cached_launcher_honors_engine_path_env(
 
     result = bootstrap.cached_launcher()
     assert result == launcher
+
+
+def test_download_discards_oversize_stream(tmp_path, monkeypatch):
+    from contextlib import closing
+    from io import BytesIO
+
+    monkeypatch.setattr(bootstrap, "_MAX_DOWNLOAD_BYTES", 8)
+    monkeypatch.setattr(bootstrap, "_open_download", lambda _: closing(BytesIO(b"inert bytes")))
+    dest = tmp_path / "fixture.tar.gz"
+    with pytest.raises(BootstrapError, match="download limit"):
+        bootstrap._download_and_verify(
+            url="https://github.com/colbymchenry/codegraph/releases/download/v1.6.4/fixture.tar.gz",
+            dest=dest,
+            expected_sha="0" * 64,
+        )
+    assert not dest.exists()
+
+
+def test_tar_accepts_ordinary_members_only(tmp_path):
+    archive = tmp_path / "fixture.tar.gz"
+    with tarfile.open(archive, "w:gz") as tf:
+        member = tarfile.TarInfo("local-link")
+        member.type = tarfile.SYMTYPE
+        member.linkname = "local-data"
+        tf.addfile(member)
+    with pytest.raises(BootstrapError, match="unsupported member"):
+        bootstrap._extract(archive, tmp_path / "engine")
+    assert not (tmp_path / "engine").exists()

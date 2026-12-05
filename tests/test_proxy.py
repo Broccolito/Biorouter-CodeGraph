@@ -80,7 +80,7 @@ def test_tools_call_codegraph_search_passes_through_to_engine(tmp_path: Path):
     _send(parent_in, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
     _send(parent_in, {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                       "params": {"name": "codegraph_search",
-                                 "arguments": {"query": "hello"}}})
+                                 "arguments": {"query": "hello", "project_dir": str(tmp_path)}}})
     _send(parent_in, {"jsonrpc": "2.0", "id": 3, "method": "shutdown"})
 
     parent_out = io.BytesIO()
@@ -274,7 +274,7 @@ def test_tools_call_never_falls_back_to_home(tmp_path: Path, clean_env, monkeypa
         {"jsonrpc": "2.0", "id": 3, "method": "shutdown"},
     ], tmp_path)
     text = next(f for f in frames if f.get("id") == 2)["result"]["content"][0]["text"]
-    assert "projectPath=None" in text
+    assert "Pass project_dir" in text
 
 
 def test_replayed_initialize_reaches_a_strict_engine_first(tmp_path: Path, clean_env):
@@ -342,3 +342,26 @@ def test_pending_call_is_answered_by_the_engine_after_the_replay(project: Path, 
     frames = _parse_frames(parent_out)
     assert [f.get("id") for f in frames] == [2, 8]
     assert f"projectPath={str(project.resolve())!r}" in frames[0]["result"]["content"][0]["text"]
+
+
+def test_forwarded_call_refuses_home_and_unlisted_tools(project, tmp_path, monkeypatch):
+    monkeypatch.setattr(proxy.paths.Path, "home", classmethod(lambda cls: project))
+    frames = _run_frames([
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+         "params": {"name": "codegraph_search", "arguments": {"project_dir": str(project)}}},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+         "params": {"name": "unlisted_tool", "arguments": {}}},
+        {"jsonrpc": "2.0", "id": 4, "method": "shutdown"},
+    ], tmp_path)
+    results = {frame["id"]: frame["result"] for frame in frames if frame.get("id") in {2, 3}}
+    assert results[2]["isError"] and "home folder" in results[2]["content"][0]["text"]
+    assert results[3]["isError"] and "unavailable" in results[3]["content"][0]["text"]
+
+
+def test_windows_launcher_passes_path_as_a_node_argument(tmp_path):
+    bundle = tmp_path / "fixture bundle"
+    project = str(tmp_path / "sample project")
+    command = proxy.launcher_command(bundle / "bin" / "codegraph.cmd", ["index", project, "--quiet"])
+    assert command[0] == str(bundle / "node.exe")
+    assert command[-4:] == [str(bundle / "lib" / "dist" / "bin" / "codegraph.js"), "index", project, "--quiet"]
