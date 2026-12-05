@@ -35,18 +35,67 @@ jobs:
       - run: uv sync --locked --extra dev --python 3.12
       - run: uv run pytest -q
       - name: Fetch the previous release bundle, if there is one
+        id: previous_release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          has_previous=$(
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" |
+              jq -ers '
+                if length == 1 and (.[0] | type == "array" and length > 0 and
+                  all(.[]; type == "array" and all(.[];
+                    type == "object" and
+                    (.draft | type == "boolean") and
+                    (.prerelease | type == "boolean") and
+                    (.tag_name | type == "string" and length > 0))))
+                then
+                  (.[0] | any(.[][]; .draft == false and .prerelease == false and
+                    (.tag_name | test("^v[0-9]")))) | tostring
+                else
+                  error("Invalid paginated release list")
+                end
+              '
+          )
+          if [ "$has_previous" = false ]; then
+            echo "has_previous=false" >> "$GITHUB_OUTPUT"
+            echo "No earlier BRXT release: skipping the bundled skill path check."
+            exit 0
+          fi
+
+          previous_tag=$(
+            gh release view --repo "$GITHUB_REPOSITORY" --json tagName |
+              jq -ers '
+                if length == 1 then
+                  .[0].tagName | strings | select(test("^v[0-9]"))
+                else
+                  error("Invalid latest release response")
+                end
+              '
+          )
           mkdir -p previous
-          gh release download --repo "$GITHUB_REPOSITORY" --pattern "codegraphagent.brxt" --dir previous \
-            || echo "No earlier bundle: skipping the bundled skill path check."
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern "codegraphagent.brxt" --dir previous -- "$previous_tag"
+          if ! [ -f previous/codegraphagent.brxt ] || ! [ -s previous/codegraphagent.brxt ]; then
+            echo "Missing or empty codegraphagent.brxt for release $previous_tag" >&2
+            exit 1
+          fi
+          echo "has_previous=true" >> "$GITHUB_OUTPUT"
       - name: Build
+        env:
+          HAS_PREVIOUS: ${{ steps.previous_release.outputs.has_previous }}
         run: |
-          if [ -f previous/codegraphagent.brxt ]; then
+          set -euo pipefail
+          if [ "$HAS_PREVIOUS" = true ]; then
+            if ! [ -f previous/codegraphagent.brxt ] || ! [ -s previous/codegraphagent.brxt ]; then
+              echo "Missing or empty previous/codegraphagent.brxt" >&2
+              exit 1
+            fi
             uv run python scripts/build_brxt.py --previous previous/codegraphagent.brxt
-          else
+          elif [ "$HAS_PREVIOUS" = false ]; then
             uv run python scripts/build_brxt.py
+          else
+            echo "Previous release lookup did not produce a result" >&2
+            exit 1
           fi
       - name: Refuse a build that differs from the tracked extensions/codegraphagent.brxt
         run: |
